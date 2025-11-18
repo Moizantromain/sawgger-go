@@ -20,7 +20,7 @@ import (
 // @Success 200 {object} models.LoginResponse
 // @Router /login [post] 
 // NOTE: La signature de la fonction a été modifiée pour accepter *gorm.DB
-func Login(c *gin.Context, db *gorm.DB) { // <-- Signature modifiée ici
+func Login(c *gin.Context, db *gorm.DB, jwtSigningKey []byte) { // <-- Signature modifiée ici
     var creds models.LoginRequest
     if err := c.ShouldBindJSON(&creds); err != nil {
         c.JSON(400, gin.H{"error": err.Error()})
@@ -58,7 +58,7 @@ func Login(c *gin.Context, db *gorm.DB) { // <-- Signature modifiée ici
         "exp":      time.Now().Add(72 * time.Hour).Unix(),
     })
 
-    tokenString, err := token.SignedString([]byte("mysecretkey"))
+    tokenString, err := token.SignedString(jwtSigningKey) // <-- Utilisation de la clé JWT
     if err != nil {
         c.JSON(500, gin.H{"error": "Could not generate token"})
         return

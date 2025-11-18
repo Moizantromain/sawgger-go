@@ -19,6 +19,10 @@ package main
 
 import (
     "log"
+
+	// Nouveaux imports pour Vault
+	"github.com/hashicorp/vault/api"
+
     "github.com/gin-gonic/gin"
     "swagger/models"
     "swagger/handlers"
@@ -36,7 +40,49 @@ import (
 // Déclaration globale de la base de données
 var DB *gorm.DB
 // 1. Déclarez la variable de clé JWT
-var JWTSecretKey = []byte("mysecretkey") // A REMPLACER PAR L'APPEL AU VAULT
+var JWTSecretKey []byte // A REMPLACER PAR L'APPEL AU VAULT
+
+func initVault() {
+	// 1. Configuration du client Vault
+	// Le client utilise les variables d'environnement VAULT_ADDR et VAULT_TOKEN
+	// (VAULT_ADDR=http://127.0.0.1:8200 et VAULT_TOKEN=s.YOUR_ROOT_TOKEN)
+	config := api.DefaultConfig()
+
+	client, err := api.NewClient(config)
+	if err != nil {
+		log.Fatalf("Échec de la création du client Vault: %v", err)
+	}
+
+	// 2. Lecture du Secret
+	// Modifiez ce chemin si votre clé n'est pas stockée ici
+	const secretPath = "secret/data/jwt-signing-key" 
+	
+	secret, err := client.Logical().Read(secretPath)
+	if err != nil {
+		log.Fatalf("Échec de la lecture du secret Vault (%s): %v", secretPath, err)
+	}
+    
+    // Vérifie si le secret ou ses données existent
+	if secret == nil || secret.Data == nil {
+		log.Fatalf("Secret Vault non trouvé ou vide à l'adresse: %s. Assurez-vous qu'il a été écrit.", secretPath)
+	}
+
+	// 3. Extraction de la valeur
+	// Le chemin "secret/data/..." renvoie les données sous "data" -> "data"
+	data, ok := secret.Data["data"].(map[string]interface{})
+	if !ok {
+		log.Fatalf("Structure de données Vault inattendue à: %s", secretPath)
+	}
+
+	key, ok := data["token_key"].(string) // Assurez-vous que 'token_key' est bien la clé utilisée lors de l'écriture
+	if !ok || key == "" {
+		log.Fatal("Clé 'token_key' introuvable dans le secret Vault")
+	}
+
+	// 4. Attribution de la clé globale
+	JWTSecretKey = []byte(key)
+	log.Println("Clé JWT récupérée avec succès depuis HashiCorp Vault.")
+}
 
 // initDB initialise la connexion à la base de données et effectue la migration.
 func initDB() {
@@ -76,6 +122,9 @@ func initDB() {
 
 
 func main() {
+	// 1. Initialiser le Vault et charger la clé secrète
+	initVault()
+
     // Initialiser la BDD avant de démarrer le serveur
     initDB()
 
@@ -85,7 +134,7 @@ func main() {
     r.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler))
 
     // Login public -> Passe l'objet DB au lieu du slice users
-    r.POST("/api/v1/login", func(c *gin.Context) { handlers.Login(c, DB) })
+    r.POST("/api/v1/login", func(c *gin.Context) { handlers.Login(c, DB, JWTSecretKey) })
 
     // API group sécurisé
     api := r.Group("/api/v1", middleware.AuthMiddlewareJWT(JWTSecretKey))
